@@ -1,55 +1,50 @@
-class ServerTimeoutError extends Error {
+class ValidationError extends Error {
   constructor(message) {
     super(message);
-    this.name = "ServerTimeoutError";
+    this.name = "ValidationError";
   }
 }
 
-function kirimNilaiKePusat(npm, kelas, dataNilai, statusServer) {
-  return new Promise((resolve, reject) => {
-    setTimeout(() => {
-      if (statusServer === "OK") {
-        resolve({ pesan: "Sinkronisasi nilai sukses", mahasiswa: npm, kelas: kelas, data: dataNilai });
-      } else if (statusServer === "TIMEOUT") {
-        reject(new ServerTimeoutError("Server pusat tidak merespons (Timeout)!"));
-      } else {
-        reject(new Error("Koneksi database pusat terputus!"));
-      }
-    }, 500);
-  });
+class PaymentRejectedError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "PaymentRejectedError";
+  }
 }
 
-async function eksekusiSinkronisasi(npm, kelas, dataNilai, statusServer) {
+function prosesPembayaran(npm, kelas, dataJSON, saldoDompet) {
   const tag = `[Kelas ${kelas} - ${npm}]`;
   try {
-    const hasil = await kirimNilaiKePusat(npm, kelas, dataNilai, statusServer);
-    console.log(`${tag} ` + JSON.stringify(hasil));
-  } catch (error) {
-    if (error instanceof ServerTimeoutError) {
-      console.log(`${tag} [PERINGATAN LOKAL] ` + error.message + " (Silakan coba lagi nanti)");
-    } else {
-      console.log(`${tag} [CRITICAL LOG] Error diteruskan ke Global Handler...`);
-      throw error;
+    const data = JSON.parse(dataJSON);
+
+    if (!data || typeof data.nominal !== "number" || data.nominal <= 0) {
+      throw new ValidationError("Nominal transaksi tidak valid!");
     }
-  } finally {
-    console.log(`${tag} [FINALLY] Menutup sesi koneksi database & membersihkan cache...`);
+    if (data.nominal > saldoDompet) {
+      throw new PaymentRejectedError("Saldo dompet tidak mencukupi untuk pembayaran!");
+    }
+
+    console.log(
+      `${tag} Pembayaran Rp ${data.nominal} untuk ${data.tujuan} BERHASIL! ` +
+      `Sisa saldo: Rp ${saldoDompet - data.nominal}`
+    );
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      console.log(`${tag} [SYNTAX ERROR] Format JSON transaksi rusak!`);
+    } else if (error instanceof ValidationError) {
+      console.log(`${tag} [VALIDATION ERROR] ` + error.message);
+    } else if (error instanceof PaymentRejectedError) {
+      console.log(`${tag} [PAYMENT REJECTED] ` + error.message);
+    } else {
+      console.log(`${tag} [UNKNOWN ERROR] ` + error.message);
+    }
   }
 }
 
-async function main() {
-  const NPM = "251713301";
-  const KELAS = "A";
-  const tag = `[Kelas ${KELAS} - ${NPM}]`;
+const NPM = "251713301";
+const KELAS = "A";
 
-  await eksekusiSinkronisasi(NPM, KELAS, { matkul: "PBO", nilai: "A" }, "TIMEOUT");
-
-  try {
-    await eksekusiSinkronisasi(NPM, KELAS, { matkul: "PBO", nilai: "A" }, "DB_DOWN");
-  } catch (err) {
-    console.log(`${tag} [GLOBAL HANDLER] Menangkap fatal error: ` + err.message);
-  }
-
-  await eksekusiSinkronisasi(NPM, KELAS, { matkul: "PBO", nilai: "A" }, "OK");
-}
-
-main();
+prosesPembayaran(NPM, KELAS, '{ "tujuan": "Listrik", "nominal": ', 500000);
+prosesPembayaran(NPM, KELAS, '{"tujuan": "Internet", "nominal": -50000}', 500000);
+prosesPembayaran(NPM, KELAS, '{"tujuan": "Laptop", "nominal": 1500000}', 500000);
+prosesPembayaran(NPM, KELAS, '{"tujuan": "Paket Data", "nominal": 100000}', 500000);
